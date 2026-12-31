@@ -1,0 +1,5 @@
+[functions.read-invoice]
+verify_jwt = true
+
+[functions.daily-backup]
+verify_jwt = true
