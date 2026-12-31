@@ -1,3 +1,4 @@
+// Invoice AI reader: reads supplier, date, lines and total from an invoice photo.
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",

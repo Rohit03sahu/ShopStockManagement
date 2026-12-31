@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { logAudit } from '../lib/audit'
 import { toBaseUnits, unitsForItem } from '../lib/stock'
 import type { Item, MovementType, StockMovement, UnitConversion } from '../lib/types'
 import { MOVEMENT_LABELS } from '../lib/types'
-import { Badge, Button, Card, Empty, ErrorMsg, Input, PageHeader } from '../components/ui'
+import { Badge, Button, Card, Empty, ErrorMsg, Input, PageHeader, Select } from '../components/ui'
 import { Modal } from './ItemsSuppliers'
 
 
@@ -16,6 +16,7 @@ const ENTRY_TYPES: { type: MovementType; label: string; sign: number }[] = [
   { type: 'expiry', label: 'Expiry', sign: -1 },
   { type: 'return_in', label: 'Customer returns', sign: 1 },
   { type: 'return_out', label: 'Return to supplier', sign: -1 },
+  { type: 'opening', label: 'Opening stock', sign: 1 },
 ]
 
 type Tab = 'entry' | 'stock' | 'movements' | 'closing'
@@ -39,6 +40,11 @@ export default function DailyStock() {
   // Closing count state
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [showCountModal, setShowCountModal] = useState(false)
+
+  // Sales slip upload state
+  const slipRef = useRef<HTMLInputElement>(null)
+  const [readingSlip, setReadingSlip] = useState(false)
+  const [slipLines, setSlipLines] = useState<{ item_id: string | null; item_name: string; quantity: number; matched: boolean }[] | null>(null)
 
   useEffect(() => {
     load()
@@ -133,6 +139,85 @@ export default function DailyStock() {
     })
     setQuantities({})
     setInfo(`${MOVEMENT_LABELS[entryType]} saved for ${rows.length} item${rows.length > 1 ? 's' : ''}.`)
+    load()
+  }
+
+  async function handleSlipUpload(file: File) {
+    setError(null)
+    setReadingSlip(true)
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve((reader.result as string).split(',')[1])
+        reader.onerror = () => reject(new Error('Could not read the photo file.'))
+        reader.readAsDataURL(file)
+      })
+      const res = await fetch(
+        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/read-invoice`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ image_base64: base64, mime_type: file.type || 'image/jpeg' }),
+        }
+      )
+      const body = await res.json()
+      if (!res.ok) throw new Error(body?.error || `Reading failed (${res.status})`)
+      const lines = ((body.lines ?? []) as Record<string, unknown>[]).map((l) => {
+        const name = String(l.item_name ?? '')
+        const lower = name.toLowerCase()
+        const match = items.find((i) => i.name.toLowerCase() === lower)
+          ?? items.find((i) => lower.includes(i.name.toLowerCase()) || i.name.toLowerCase().includes(lower))
+        return {
+          item_id: match?.id ?? null,
+          item_name: name,
+          quantity: Number(l.quantity) || 0,
+          matched: !!match,
+        }
+      }).filter((l) => l.quantity > 0)
+      if (lines.length === 0) {
+        throw new Error('No items with quantities were found on that slip. Try a clearer photo or enter sales by tapping the items.')
+      }
+      setSlipLines(lines)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong reading the sales slip.')
+    } finally {
+      setReadingSlip(false)
+    }
+  }
+
+  async function saveSlipSales() {
+    if (!profile || !slipLines) return
+    setError(null)
+    const rows = slipLines
+      .filter((l) => l.item_id && Number(l.quantity) > 0)
+      .map((l) => {
+        const item = items.find((i) => i.id === l.item_id)
+        return {
+          movement_date: date,
+          movement_type: 'sale' as MovementType,
+          item_id: l.item_id,
+          quantity: Number(l.quantity),
+          unit: item?.unit ?? 'bottle',
+          quantity_base: -Number(l.quantity),
+          note: 'From uploaded sales slip',
+          recorded_by: profile.id,
+        }
+      })
+    if (rows.length === 0) {
+      setError('Match at least one line to an item before saving.')
+      return
+    }
+    const { error: insError } = await supabase.from('stock_movements').insert(rows)
+    if (insError) {
+      setError(insError.message)
+      return
+    }
+    await logAudit(profile, 'insert', 'stock_movements', null, { type: 'sale', date, source: 'slip', lines: rows.length })
+    setSlipLines(null)
+    setInfo(`Sales from slip saved for ${rows.length} item${rows.length > 1 ? 's' : ''}.`)
     load()
   }
 
@@ -231,6 +316,30 @@ export default function DailyStock() {
               </button>
             ))}
           </div>
+
+          {entryType === 'sale' && (
+            <Card className="p-4 flex items-center justify-between gap-4 flex-wrap">
+              <div>
+                <div className="text-sm font-medium text-slate-900">Upload a sales slip instead</div>
+                <div className="text-xs text-slate-500">Photograph the sales slip and the app reads the items and quantities for you.</div>
+              </div>
+              <input
+                ref={slipRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) handleSlipUpload(f)
+                  e.target.value = ''
+                }}
+              />
+              <Button variant="secondary" onClick={() => slipRef.current?.click()} disabled={readingSlip}>
+                {readingSlip ? 'Reading slip...' : 'Upload sales slip photo'}
+              </Button>
+            </Card>
+          )}
 
           <Card className="p-4">
             <Input placeholder="Search items..." value={search} onChange={(e) => setSearch(e.target.value)} className="!w-full sm:!w-72 mb-4" />
@@ -444,6 +553,54 @@ export default function DailyStock() {
                 <Button variant="secondary" onClick={() => setShowCountModal(false)}>Cancel</Button>
                 <Button onClick={saveClosingCount}>Save corrections</Button>
               </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {slipLines && (
+        <Modal title="Review sales from slip" onClose={() => setSlipLines(null)} wide>
+          <div className="space-y-4">
+            <p className="text-sm text-slate-500">
+              Check the items the app read from the slip. Match anything it could not recognise, then save.
+            </p>
+            <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+              {slipLines.map((line, idx) => (
+                <div key={idx} className="flex items-center justify-between px-4 py-2.5 gap-3 flex-wrap">
+                  <div className="flex-1 min-w-40">
+                    <div className="text-sm font-medium text-slate-900">{line.item_name}</div>
+                    <div className="text-xs text-slate-500">Qty: {line.quantity}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={line.item_id ?? ''}
+                      onChange={(e) => {
+                        const val = (e.target as HTMLSelectElement).value
+                        setSlipLines((lines) =>
+                          lines
+                            ? lines.map((l, i) =>
+                                i === idx
+                                  ? { ...l, item_id: val || null, matched: !!val, item_name: val ? (items.find((it) => it.id === val)?.name ?? l.item_name) : l.item_name }
+                                  : l
+                              )
+                            : lines
+                        )
+                      }}
+                      className="!w-56"
+                    >
+                      <option value="">Not matched — pick item</option>
+                      {items.map((i) => (
+                        <option key={i.id} value={i.id}>{i.name}</option>
+                      ))}
+                    </Select>
+                    {line.matched ? <Badge color="green">Matched</Badge> : <Badge color="red">Unmatched</Badge>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setSlipLines(null)}>Discard</Button>
+              <Button onClick={saveSlipSales}>Save sales</Button>
             </div>
           </div>
         </Modal>

@@ -1,0 +1,13 @@
+{
+  "projectId": "74052609",
+  "functions": {
+    "daily-backup": {
+      "hasChanged": false,
+      "hash": "d0805339f6a9d19e24a086ab8557e2a1a279cb90f55138bd8abeeca4d971135f"
+    },
+    "read-invoice": {
+      "hasChanged": false,
+      "hash": "69006efe95d076fbd3f53fd7d99627f6e941100410bb619d6fd9f29c2a85cdcd"
+    }
+  }
+}

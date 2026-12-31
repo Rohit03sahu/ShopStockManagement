@@ -1,3 +1,4 @@
+// Automatic daily backup: copies all shop tables into the backups table once per day.
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",

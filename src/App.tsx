@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './lib/auth'
 import type { ReactNode } from 'react'
@@ -27,6 +27,20 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 function AppRoutes() {
   const { profile, loading } = useAuth()
+
+  // Trigger the automatic daily backup once per signed-in session.
+  // The edge function skips itself if today's backup already ran.
+  useEffect(() => {
+    if (!profile) return
+    fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/daily-backup`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+        'Content-Type': 'application/json',
+      },
+    }).catch(() => {})
+  }, [profile])
+
   if (loading) return <Loading />
   return (
     <Routes>

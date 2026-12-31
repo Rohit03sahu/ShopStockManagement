@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { useAuth } from '../lib/auth'
 import type { AuditEntry, BackupRow, Item, StockMovement, Supplier } from '../lib/types'
 import { Badge, Button, Card, Empty, ErrorMsg, PageHeader } from '../components/ui'
 
@@ -11,7 +10,6 @@ export default function Reports() {
   const [items, setItems] = useState<Item[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [movements, setMovements] = useState<StockMovement[]>([])
-  const [invoices, setInvoices] = useState<Invoice[]>([])
   const [audit, setAudit] = useState<AuditEntry[]>([])
   const [backups, setBackups] = useState<BackupRow[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -22,11 +20,10 @@ export default function Reports() {
   }, [])
 
   async function load() {
-    const [itemsRes, supRes, movRes, invRes, auditRes, backupRes] = await Promise.all([
+    const [itemsRes, supRes, movRes, auditRes, backupRes] = await Promise.all([
       supabase.from('items').select('*').eq('active', true).order('name'),
       supabase.from('suppliers').select('*').order('name'),
       supabase.from('stock_movements').select('*, items(name, unit), profiles(full_name, email)').order('movement_date').order('recorded_at'),
-      supabase.from('invoices').select('*').order('created_at', { ascending: false }),
       supabase.from('audit_log').select('*').order('at', { ascending: false }).limit(200),
       supabase.from('backups').select('id, backup_date, table_name, row_count, created_at').order('backup_date', { ascending: false }).limit(100),
     ])
@@ -34,7 +31,6 @@ export default function Reports() {
     setItems((itemsRes.data as Item[]) ?? [])
     setSuppliers(supRes.data ?? [])
     setMovements((movRes.data as StockMovement[]) ?? [])
-    setInvoices((invRes.data as Invoice[]) ?? [])
     setAudit((auditRes.data as AuditEntry[]) ?? [])
     setBackups((backupRes.data as BackupRow[]) ?? [])
   }
